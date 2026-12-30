@@ -1,21 +1,10 @@
 package com.prithesh.ragchatbot.model;
 
-public class QuestionRequest {
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-    private String question;
-
-    public QuestionRequest() {
-    }
-
-    public QuestionRequest(String question) {
-        this.question = question;
-    }
-
-    public String getQuestion() {
-        return question;
-    }
-
-    public void setQuestion(String question) {
-        this.question = question;
-    }
+public record QuestionRequest(
+        @NotBlank(message = "documentId is required") String documentId,
+        @NotBlank(message = "question must not be empty")
+        @Size(max = 1000, message = "question must be at most 1000 characters") String question) {
 }

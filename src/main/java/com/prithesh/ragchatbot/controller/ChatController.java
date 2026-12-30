@@ -1,13 +1,14 @@
 package com.prithesh.ragchatbot.controller;
 
+import com.prithesh.ragchatbot.model.AskResponse;
 import com.prithesh.ragchatbot.model.QuestionRequest;
+import com.prithesh.ragchatbot.model.UploadResponse;
 import com.prithesh.ragchatbot.service.DocumentService;
 import com.prithesh.ragchatbot.service.RagService;
-import org.springframework.http.ResponseEntity;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-@CrossOrigin(origins = {"http://localhost:5173", "http://localhost:5174"})
 @RestController
 @RequestMapping("/api")
 public class ChatController {
@@ -21,17 +22,12 @@ public class ChatController {
     }
 
     @PostMapping("/upload")
-    public ResponseEntity<String> upload(@RequestParam("file") MultipartFile file) throws Exception {
-        documentService.processDocument(file);
-        return ResponseEntity.ok("Document uploaded and indexed successfully!");
+    public UploadResponse upload(@RequestParam("file") MultipartFile file) {
+        return documentService.processDocument(file);
     }
 
     @PostMapping("/ask")
-    public ResponseEntity<String> ask(@RequestBody QuestionRequest request) {
-        String answer = ragService.askQuestion(
-                documentService.getDocumentText(),
-                request.getQuestion()
-        );
-        return ResponseEntity.ok(answer);
+    public AskResponse ask(@Valid @RequestBody QuestionRequest request) {
+        return ragService.ask(request.documentId(), request.question());
     }
 }
