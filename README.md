@@ -1,73 +1,86 @@
-# Prowider: Lead Generation and Automatic Distribution
+# DocuChat: Document Q&A Chatbot using RAG
 
-Next.js (pages and API routes) with PostgreSQL.
+Upload a PDF or DOCX file and ask questions about it. The backend finds the most relevant parts of the document, sends only those to a language model and shows the passages it retrieved.
 
-**Live demo:** https://prowider-delta.vercel.app
+## Features
 
-- [Enquiry form](https://prowider-delta.vercel.app/request-service)
-- [Provider dashboard](https://prowider-delta.vercel.app/dashboard)
-- [Test tools](https://prowider-delta.vercel.app/test-tools) (admin password shared with the submission)
+- PDF and DOCX upload (up to 20 MB), with file type checks
+- Overlapping chunks that prefer to break at paragraph or sentence ends
+- BM25 keyword retrieval with light stemming ("skills" matches "skill")
+- Source snippets with each answer, with page numbers for PDFs
+- Summary questions answered from excerpts spread across the document
+- Returns "Not found in the document" without calling the model when nothing matches
+- Input validation, global error handling and per-IP rate limiting
+- React chat interface
 
-## Run locally
-1. Install Node.js 20 or newer.
-2. Copy `.env.example` to `.env.local` and fill in the three values.
-3. `npm install`
-4. `npm run dev` (creates tables and seed data, then starts on http://localhost:3000)
+## Tech stack
 
-## Deploy (Vercel + Neon)
-1. Create a PostgreSQL project on Neon and copy its connection string.
-2. Import this repository into Vercel.
-3. Add `DATABASE_URL`, `ADMIN_PASSWORD` and `WEBHOOK_SECRET` as environment variables.
-4. Deploy. The build step runs `scripts/setup-db.js`, which is safe to run repeatedly.
+- **Backend:** Java 21, Spring Boot, Maven, Apache PDFBox, Apache POI
+- **Frontend:** React, Vite, Axios
+- **LLM:** OpenRouter API (default model: `openai/gpt-4o-mini`)
+- **Tests:** JUnit
 
-`vercel.json` runs the functions in Singapore (`sin1`). Change it if your database is elsewhere.
+## How it works
 
-## Pages
-- `/request-service`: customer enquiry form
-- `/dashboard`: all providers, search, service filter, pagination; refreshes every 3 seconds
-- `/test-tools`: protected by the admin password
+1. Text is extracted from the uploaded file and split into chunks of about 1000 characters.
+2. For each question, BM25 ranks the chunks and picks the top 5.
+3. Those excerpts and the question are sent to the model, which is instructed to answer only from them.
+4. The answer is returned with the retrieved passages.
 
 ## API
-| Method and path | Body / headers | Result |
-|---|---|---|
-| `POST /api/leads` | `name, mobile, city, serviceId, description` | 201, 400 (invalid), 409 (duplicate) |
-| `GET /api/dashboard` | query: `search, service, pages` | providers with leads and quota |
-| `POST /api/subscribe` | `providerId` | 201 with a PENDING payment |
-| `POST /api/webhook/payment-success` | `eventId, paymentId, status` (`success` or `failed`); header `x-webhook-signature` | 200, 400, 401, 404 |
-| `GET, POST /api/test-tools` | header `x-admin-password`; `action, providerId` | test operations |
 
-The webhook path receives both results; the `status` field tells them apart.
-The signature is the hex HMAC-SHA256 of the raw request body using `WEBHOOK_SECRET`.
+| Method | Endpoint | Body | Description |
+|---|---|---|---|
+| POST | `/api/upload` | multipart field `file` | Indexes a document and returns its `documentId` |
+| POST | `/api/ask` | `{"documentId": "...", "question": "..."}` | Returns an answer and its sources |
 
-## Database design
-- `services`, `providers`, `provider_services`: master data
-- `allocation_rules`: mandatory and rotation-pool providers per service
-- `rotation_state`: last provider picked per service (persists across restarts)
-- `leads`: unique `(mobile, service_id)`
-- `lead_assignments`: unique `(lead_id, provider_id)`
-- `notifications`: one per assignment, with status and attempts
-- `payments`, `payment_events`: unique `event_id`, with delivery count
-- `settings`: switch to simulate email failure
+## Run locally
 
-## Lead distribution and concurrency
-- The lead is inserted and allocated in one transaction, so there are no partial allocations.
-- Provider rows are locked with `SELECT ... FOR UPDATE` in ID order. Allocations therefore run one at a time, read fresh quotas and cannot deadlock each other. This favours correctness over throughput, which suits eight providers.
-- Mandatory providers are chosen first. The rest come from round robin, skipping inactive or full providers.
-- If three valid providers are not available, nothing is assigned and the lead is stored as `PENDING` with a reason.
-- Unique constraints and a `CHECK` on remaining quota guard the rules at database level.
-- Emails are sent after commit. A failure is recorded and can be retried without creating new assignments. Email is **simulated**.
+You need JDK 21, Node.js and an [OpenRouter API key](https://openrouter.ai/settings/keys).
 
-## Webhook security and duplicates
-- The signature is compared in constant time; unsigned calls get 401.
-- The payment row is locked, then the event is inserted with `ON CONFLICT DO NOTHING`. A repeated event changes nothing.
-- A payment that is no longer `PENDING` is never applied again, even with a new event ID.
-- The secret never reaches the browser; test tools sign events on the server.
+**Backend** (from the project root, Windows PowerShell):
 
-## Assumptions
-- A quota cycle is a calendar month (Indian time). A successful payment starts a new cycle by resetting remaining quota to 10.
-- Provider 1 is mandatory for Services 1 and 3, and Provider 5 for Service 2, so at most 20 leads can be allocated in one cycle. Further leads stay pending by design.
-- The brief mentions submitting "without selecting any Service" but also lists a Service Type field. The field is kept because allocation depends on it.
-- The dashboard is public, as the brief asks for a common testing dashboard. A real product would require provider login.
+```powershell
+$env:OPENROUTER_API_KEY="your-key"
+.\mvnw spring-boot:run
+```
 
-## Tests
-Start the app, then run `npm test` (or set `BASE_URL`). **It deletes all leads and payments.**
+On Mac or Linux:
+
+```bash
+export OPENROUTER_API_KEY="your-key"
+./mvnw spring-boot:run
+```
+
+**Frontend** (in a second terminal):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173.
+
+**Tests:** `.\mvnw test` (Windows) or `./mvnw test` (Mac/Linux).
+
+## Configuration
+
+| Setting | Purpose |
+|---|---|
+| `OPENROUTER_API_KEY` | Required to get answers from the model |
+| `OPENROUTER_MODEL` | Optional model override |
+| `CORS_ALLOWED_ORIGINS` | Allowed frontend addresses |
+| `VITE_API_URL` | Backend API address used by the frontend |
+
+## Limitations
+
+- Retrieval is keyword-based, so it can miss synonyms.
+- Documents are kept in memory (latest 100) and are lost on restart.
+- No login or conversation memory.
+- Summaries of long documents cover sampled excerpts, not the full text.
+- Scanned, image-only PDFs are not supported.
+
+## Author
+
+Prithesh Devadiga ([GitHub](https://github.com/Prithesh18))
